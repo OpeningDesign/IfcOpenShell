@@ -1339,3 +1339,27 @@ class Wall:
 @interface
 class Web:
     pass
+
+
+# ############################################################################ #
+
+# Saikei Civil - horizontal infrastructure modules.
+
+
+@interface
+class Alignment:
+    # Alignment creation
+    def create_alignment(cls, name, start_station=0.0): pass
+    def clear_layout_segments(cls, h_layout): pass
+    def create_objects_for_layout_segments(cls, h_layout, layout_obj): pass
+    def get_horizontal_layout(cls, alignment): pass
+    def remove_layout_segment_objects(cls, h_layout): pass
+    # Stationing
+    def format_station(cls, station): pass
+    def parse_station(cls, text): pass
+    # CSV import
+    def create_alignment_from_csv(cls, filepath): pass
+    def create_hierarchy_for_alignment(cls, alignment): pass
+    def get_child_alignments(cls, alignment): pass
+    def create_child_vertical_hierarchy(cls, child_alignment, parent_obj): pass
+    def create_objects_for_referents(cls, alignment): pass
