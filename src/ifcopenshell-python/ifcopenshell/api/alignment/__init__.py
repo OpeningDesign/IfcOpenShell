@@ -34,20 +34,25 @@ This API does not determine alignment parameters based on rules, such as minimum
 This API is under development and subject to code breaking changes in the future.
 
 Presently, this API supports:
-    1. Creating alignments, both horizontal and vertical, using the PI method. Alignment definition can be read from a CSV file.
-    2. Creating alignments segment by segment.
-    3. Automatic creation of geometric definitions (IfcCompositeCurve, IfcGradientCurve, IfcSegmentedReferenceCurve)
-    4. Explicit definition of stationing, including station equations and reverse (decreasing) stationing
-    5. Automatic definition of alignment transition point referents
-    6. Utility functions for printing business logical and geometric representations, as well as minimal geometry evaluations
-    7. Replacing a layout's segments while keeping the GlobalIds of those that correspond (update_layout_segments)
-
-Future versions of this API may support:
-    1. Defining alignments using the PI method, including transition spirals
-    2. Updating horizontal curve definitions by revising transition spiral parameters and circular curve radii
-    3. Updating vertical curve definitions by revising horizontal length of curves
-    4. Removing a segment at any location along a curve
-    5. Adding a segment at any location along a curve
+    1. Creating alignments, both horizontal and vertical, using the PI method, including transition
+       spirals (clothoid and the other spiral families in SPIRAL_FAMILIES) and compound/reverse curves
+       in the horizontal layout. The horizontal PI solve is also available as a pure geometric
+       computation (solve_horizontal_alignment_by_pi_method) for callers that need segment parameters
+       without writing to a file, such as interactive editors. Alignment definition can be read from a
+       CSV file.
+    2. Creating a cant layout alongside the horizontal layout (layout_horizontal_alignment_by_pi_method).
+    3. Creating alignments segment by segment.
+    4. Creating alignments represented by a polyline (create_as_polyline) or as an offset from another
+       alignment (create_as_offset_curve).
+    5. Revising a layout's segments - changing curve parameters, and inserting or removing segments -
+       while keeping the GlobalIds of the segments that correspond (update_layout_segments), or replacing
+       them all (clear_layout_segments).
+    6. Automatic creation of geometric definitions (IfcCompositeCurve, IfcGradientCurve, IfcSegmentedReferenceCurve)
+    7. Explicit definition of stationing, including station equations and reverse (decreasing) stationing,
+       and conversion between station and distance along (station_from_distance_along,
+       distance_along_from_station)
+    8. Automatic definition of alignment transition point referents
+    9. Utility functions for printing business logical and geometric representations, as well as minimal geometry evaluations
 """
 
 from ._get_segment_start_point_label import register_referent_name_callback
@@ -55,6 +60,7 @@ from .add_positioning_referent import add_positioning_referent
 from .add_stationing_referent import add_stationing_referent
 from .add_vertical_layout import add_vertical_layout
 from .add_zero_length_segment import add_zero_length_segment
+from .clear_layout_segments import clear_layout_segments
 from .create import create
 from .create_as_offset_curve import create_as_offset_curve
 from .create_as_polyline import create_as_polyline
@@ -76,6 +82,7 @@ from .get_child_alignments import get_child_alignments
 from .get_curve import get_curve
 from .get_curve_segment import get_curve_segment
 from .get_curve_segment_transition_code import get_curve_segment_transition_code
+from .get_horizontal_curve_parameters import HorizontalCurveParameters, get_horizontal_curve_parameters
 from .get_horizontal_layout import get_horizontal_layout
 from .get_layout import get_layout
 from .get_layout_curve import get_layout_curve
@@ -92,6 +99,19 @@ from .layout_vertical_alignment_by_pi_method import (
     layout_vertical_alignment_by_pi_method,
 )
 from .name_segments import name_segments
+from .segment_vertices import segment_vertices
+from .solve_horizontal_alignment_by_pi_method import (
+    SPIRAL_FAMILIES,
+    HorizontalSegmentDefinition,
+    compute_clothoid_end,
+    compute_horizontal_segment_end,
+    compute_spiral_end,
+    curve_tangent_out,
+    solve_horizontal_alignment_by_pi_method,
+    solve_join_next_radius,
+    solve_joining_radius,
+)
+from .station_from_distance_along import station_from_distance_along
 from .update_alignment_parameter_segment_tags import update_alignment_parameter_segment_tags
 from .update_end_point import update_end_point
 from .update_fallback_position import update_fallback_position
@@ -100,10 +120,17 @@ from .update_layout_segments import update_layout_segments
 from .util import *
 
 __all__ = [
+    "SPIRAL_FAMILIES",
+    "HorizontalCurveParameters",
+    "HorizontalSegmentDefinition",
     "add_positioning_referent",
     "add_stationing_referent",
     "add_vertical_layout",
     "add_zero_length_segment",
+    "clear_layout_segments",
+    "compute_clothoid_end",
+    "compute_horizontal_segment_end",
+    "compute_spiral_end",
     "create",
     "create_as_offset_curve",
     "create_as_polyline",
@@ -112,6 +139,7 @@ __all__ = [
     "create_layout_segment",
     "create_representation",
     "create_segment_representations",
+    "curve_tangent_out",
     "distance_along_from_station",
     "get_alignment",
     "get_alignment_layout_nest",
@@ -125,6 +153,7 @@ __all__ = [
     "get_curve",
     "get_curve_segment",
     "get_curve_segment_transition_code",
+    "get_horizontal_curve_parameters",
     "get_horizontal_layout",
     "get_layout",
     "get_layout_curve",
@@ -138,6 +167,11 @@ __all__ = [
     "layout_vertical_alignment_by_pi_method",
     "name_segments",
     "register_referent_name_callback",
+    "segment_vertices",
+    "solve_horizontal_alignment_by_pi_method",
+    "solve_join_next_radius",
+    "solve_joining_radius",
+    "station_from_distance_along",
     "update_alignment_parameter_segment_tags",
     "update_end_point",
     "update_fallback_position",
