@@ -33,6 +33,7 @@ from bonsai.bim.module.drawing.data import (
     ProductAssignmentsData,
     SheetsData,
 )
+from bonsai.bim.module.drawing.decoration import SvgOverlay
 
 if TYPE_CHECKING:
     from bonsai.bim.module.drawing.prop import DocProperties, Drawing, Sheet
@@ -319,6 +320,17 @@ class BIM_PT_drawings(Panel):
             return
 
         row = self.layout.row(align=True)
+        row.prop(self.props, "should_draw_svg_overlay")
+        if self.props.should_draw_svg_overlay:
+            row.prop(self.props, "svg_overlay_opacity", slider=True)
+            self.layout.prop(self.props, "should_use_gpu_linework")
+            if SvgOverlay.message:
+                self.layout.label(text=SvgOverlay.message, icon="ERROR")
+            if SvgOverlay.notice:
+                self.layout.label(text=SvgOverlay.notice, icon="INFO")
+        self.layout.prop(tool.Blender.get_addon_preferences(), "selection_outline_width")
+
+        row = self.layout.row(align=True)
         row.prop(self.props, "target_view", text="")
         row.prop(self.props, "location_hint", text="")
         row.operator("bim.add_drawing", text="", icon="ADD")
@@ -592,9 +604,7 @@ class BIM_PT_product_assignments(Panel):
         if element and tool.Drawing.is_manual_drawing_reference(element):
             row = self.layout.row(align=True)
             fallback = "No Reference Assigned" if element.ObjectType == "REFERENCE" else "No Drawing Assigned"
-            row.label(
-                text=ProductAssignmentsData.data["relating_product"] or fallback, icon="IMAGE_DATA"
-            )
+            row.label(text=ProductAssignmentsData.data["relating_product"] or fallback, icon="IMAGE_DATA")
             row.operator("bim.assign_manual_drawing_reference", icon="GREASEPENCIL", text="")
             return
 
@@ -625,8 +635,6 @@ class BIM_PT_product_assignments(Panel):
             col = row.column()
             col.operator("bim.select_assigned_product", icon="RESTRICT_SELECT_OFF", text="")
             col.enabled = bool(ProductAssignmentsData.data["relating_product"])
-
-
 
 
 def get_category_icon(category_name):
