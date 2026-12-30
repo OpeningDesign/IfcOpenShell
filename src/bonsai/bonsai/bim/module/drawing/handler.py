@@ -158,7 +158,10 @@ def regenerate_dims_for_layer(file, layer) -> None:
 @persistent
 def load_post(*args):
     invalidate_dim_index()
+    decoration.SvgOverlay.uninstall()
     props = tool.Drawing.get_document_props()
+    if props.should_draw_svg_overlay:
+        decoration.SvgOverlay.install()
     if props.should_draw_decorations:
         decoration.DecorationsHandler.install(bpy.context)
     else:
