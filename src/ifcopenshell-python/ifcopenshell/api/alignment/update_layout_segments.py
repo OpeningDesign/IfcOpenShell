@@ -29,14 +29,8 @@ from ifcopenshell import entity_instance
 from ifcopenshell.api.alignment._add_segment_to_curve import _add_segments_to_curve
 from ifcopenshell.api.alignment._get_segment_endpoint import _get_segment_endpoint
 from ifcopenshell.api.alignment._update_zero_length_segment_placement import _update_zero_length_segment_placement
+from ifcopenshell.api.alignment.clear_layout_segments import _is_zero_length_segment
 from ifcopenshell.api.alignment.get_mapped_segments import _get_curve_segment_count
-
-
-def _is_zero_length_segment(segment: entity_instance) -> bool:
-    dp = segment.DesignParameters
-    if dp.is_a("IfcAlignmentHorizontalSegment"):
-        return dp.SegmentLength == 0.0
-    return dp.HorizontalLength == 0.0
 
 
 def _remove_design_parameters(file: ifcopenshell.file, design_parameters: entity_instance) -> None:
@@ -85,8 +79,8 @@ def update_layout_segments(
     IfcAlignmentSegment entities (and so their GlobalIds) wherever the caller says a new segment
     corresponds to an existing one.
 
-    This is the alternative to removing every segment and calling create_layout_segment for each
-    new one, which gives every segment a new GlobalId even when the edit only changed a radius, a
+    This is the alternative to clear_layout_segments followed by create_layout_segment for every
+    segment, which gives every segment a new GlobalId even when the edit only changed a radius, a
     spiral length, or a PI position -- breaking anything that refers to a segment by identity.
 
     Each element of ``segments`` is ``(existing, design_parameters)``:
@@ -119,13 +113,19 @@ def update_layout_segments(
         layout = ifcopenshell.api.alignment.get_horizontal_layout(alignment)
         existing = ifcopenshell.api.alignment.get_layout_segments(layout)[:-1]  # without the zero length terminator
 
-        # lay out the revised curves in a scratch file (with the same units as model), and copy its
-        # segments' design parameters over
-        scratch = ifcopenshell.file(schema=model.schema)
-        scratch.createIfcProject(GlobalId=ifcopenshell.guid.new())
-        revised = ifcopenshell.api.alignment.create_by_pi_method(scratch, "Revised", hpoints, [1000.0, 1200.0])
-        revised_layout = ifcopenshell.api.alignment.get_horizontal_layout(revised)
-        parameters = [model.add(s.DesignParameters) for s in ifcopenshell.api.alignment.get_layout_segments(revised_layout)[:-1]]
+        definitions = ifcopenshell.api.alignment.solve_horizontal_alignment_by_pi_method(hpoints, [1000.0, 1200.0])
+        parameters = [
+            model.createIfcAlignmentHorizontalSegment(
+                StartPoint=model.createIfcCartesianPoint(d.start_point),
+                # radians, converted to the project's plane angle unit
+                StartDirection=d.start_direction / ifcopenshell.util.unit.calculate_unit_scale(model, "PLANEANGLEUNIT"),
+                StartRadiusOfCurvature=d.start_radius_of_curvature,
+                EndRadiusOfCurvature=d.end_radius_of_curvature,
+                SegmentLength=d.segment_length,
+                PredefinedType=d.predefined_type,
+            )
+            for d in definitions
+        ]
         # the segment structure is unchanged (tangent, arc, tangent, arc, tangent), so pair them one-for-one
         ifcopenshell.api.alignment.update_layout_segments(model, layout, list(zip(existing, parameters)))
     """
