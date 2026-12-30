@@ -358,6 +358,16 @@ class SvgWriter:
         self.precision = precision
         self.decimal_places = decimal_places
 
+        for element in self.sort_annotations(annotations):
+            self.draw_annotation(element)
+
+        # Experimental integration with the MeasureIt-ARCH Add-on
+        self.draw_measureit_arch_dimension_annotations()
+        return self
+
+    def sort_annotations(
+        self, annotations: list[ifcopenshell.entity_instance]
+    ) -> list[ifcopenshell.entity_instance]:
         # Sort annotations to ensure deterministic layering
         # 0 = Background fills (drawn first/at bottom)
         # 1 = Linework and misc shapes
@@ -374,49 +384,45 @@ class SvgWriter:
                 
             return (layer, element.GlobalId or "")
 
-        annotations = sorted(annotations, key=sort_key)
+        return sorted(annotations, key=sort_key)
 
-        for element in annotations:
-            obj = tool.Ifc.get_object(element)
-            if (
-                not isinstance(obj, bpy.types.Object)
-                or (object_type := ifcopenshell.util.element.get_predefined_type(element)) == "DRAWING"
-            ):
-                continue
-            elif object_type == "GRID":
-                self.draw_grid_annotation(obj)
-            elif object_type == "TEXT_LEADER":
-                self.draw_leader_annotation(obj)
-            elif object_type == "STAIR_ARROW":
-                self.draw_stair_annotation(obj)
-            elif object_type == "DIMENSION":
-                self.draw_dimension_annotations(obj)
-            elif object_type == "ANGLE":
-                self.draw_angle_annotations(obj)
-            elif object_type == "RADIUS":
-                self.draw_radius_annotations(obj)
-            elif object_type == "DIAMETER":
-                self.draw_diameter_annotations(obj)
-            elif object_type == "ELEVATION":
-                self.draw_elevation_annotation(obj)
-            elif object_type == "SECTION":
-                self.draw_section_annotation(obj)
-            elif object_type == "BREAKLINE":
-                self.draw_break_annotations(obj)
-            elif object_type == "PLAN_LEVEL":
-                self.draw_plan_level_annotation(obj)
-            elif object_type == "SECTION_LEVEL":
-                self.draw_section_level_annotation(obj)
-            elif object_type == "TEXT":
-                self.draw_text_annotation(obj, obj.location)
-            elif object_type in ("FALL", "SLOPE_ANGLE", "SLOPE_FRACTION", "SLOPE_PERCENT"):
-                self.draw_fall_annotations(obj)
-            else:
-                self.draw_misc_annotation(obj)
-
-        # Experimental integration with the MeasureIt-ARCH Add-on
-        self.draw_measureit_arch_dimension_annotations()
-        return self
+    def draw_annotation(self, element: ifcopenshell.entity_instance) -> None:
+        obj = tool.Ifc.get_object(element)
+        if (
+            not isinstance(obj, bpy.types.Object)
+            or (object_type := ifcopenshell.util.element.get_predefined_type(element)) == "DRAWING"
+        ):
+            return
+        elif object_type == "GRID":
+            self.draw_grid_annotation(obj)
+        elif object_type == "TEXT_LEADER":
+            self.draw_leader_annotation(obj)
+        elif object_type == "STAIR_ARROW":
+            self.draw_stair_annotation(obj)
+        elif object_type == "DIMENSION":
+            self.draw_dimension_annotations(obj)
+        elif object_type == "ANGLE":
+            self.draw_angle_annotations(obj)
+        elif object_type == "RADIUS":
+            self.draw_radius_annotations(obj)
+        elif object_type == "DIAMETER":
+            self.draw_diameter_annotations(obj)
+        elif object_type == "ELEVATION":
+            self.draw_elevation_annotation(obj)
+        elif object_type == "SECTION":
+            self.draw_section_annotation(obj)
+        elif object_type == "BREAKLINE":
+            self.draw_break_annotations(obj)
+        elif object_type == "PLAN_LEVEL":
+            self.draw_plan_level_annotation(obj)
+        elif object_type == "SECTION_LEVEL":
+            self.draw_section_level_annotation(obj)
+        elif object_type == "TEXT":
+            self.draw_text_annotation(obj, obj.location)
+        elif object_type in ("FALL", "SLOPE_ANGLE", "SLOPE_FRACTION", "SLOPE_PERCENT"):
+            self.draw_fall_annotations(obj)
+        else:
+            self.draw_misc_annotation(obj)
 
     def draw_section_level_annotation(self, obj):
         offset = Vector([self.raw_width, self.raw_height]) / 2

@@ -66,6 +66,8 @@ import bonsai.bim.export_ifc
 import bonsai.bim.handler
 import bonsai.bim.import_ifc
 import bonsai.bim.module.drawing.sheeter as sheeter
+import bonsai.bim.module.drawing.svg_annotations as svg_annotations
+import bonsai.bim.module.drawing.svg_linework as svg_linework
 import bonsai.bim.module.drawing.svgwriter as svgwriter
 import bonsai.core.drawing as core
 import bonsai.core.geometry
@@ -75,7 +77,7 @@ from bonsai.bim.ifc import IfcStore
 from bonsai.bim.module.model.decorator import PolylineDecorator
 from bonsai.bim.module.model.polyline import PolylineOperator
 from bonsai.bim.module.drawing.data import DecoratorData, ElementValuesData
-from bonsai.bim.module.drawing.decoration import CutDecorator
+from bonsai.bim.module.drawing.decoration import CutDecorator, SvgOverlay
 from bonsai.bim.module.drawing.prop import (
     RASTER_STYLE_PROPERTIES_EXCLUDE,
     RasterStyleProperty,
@@ -578,6 +580,9 @@ class CreateDrawing(bpy.types.Operator):
                 with profile("Combine SVG layers"):
                     svg_path = self.combine_svgs(context, underlay_svg, linework_svg, annotation_svg)
 
+            if self.props.should_draw_svg_overlay:
+                SvgOverlay.refresh()
+
             if self.open_viewer:
                 drawing_uri = tool.Drawing.get_document_uri(tool.Drawing.get_drawing_document(self.drawing))
                 tool.Drawing.open_with_user_command(tool.Blender.get_addon_preferences().svg_command, drawing_uri)
@@ -621,29 +626,10 @@ class CreateDrawing(bpy.types.Operator):
                 shutil.copyfile(os.path.splitext(underlay)[0] + ".png", os.path.splitext(svg_path)[0] + "-underlay.png")
             if linework:
                 with open(linework) as infile:
-                    should_skip = False
-                    for i, line in enumerate(infile):
-                        if i == 0:
-                            continue
-                        if "</svg>" in line:
-                            continue
-                        elif "<defs>" in line:
-                            should_skip = True
-                            continue
-                        elif "</defs>" in line:
-                            should_skip = False
-                            continue
-                        elif should_skip:
-                            continue
-                        outfile.write(line)
+                    outfile.write(svg_annotations.get_linework_body(infile.read()))
             if annotation:
                 with open(annotation) as infile:
-                    for i, line in enumerate(infile):
-                        if i < 2:
-                            continue
-                        if "</svg>" in line:
-                            continue
-                        outfile.write(line)
+                    outfile.write(svg_annotations.get_layer_body(infile.read()))
             outfile.write("</svg>")
         return svg_path
 
@@ -783,6 +769,41 @@ class CreateDrawing(bpy.types.Operator):
 
         return LineworkContexts(body_contexts, annotation_contexts)
 
+    def get_shapes(
+        self,
+        ifc: ifcopenshell.file,
+        geom_settings: ifcopenshell.geom.settings,
+        context: list[int],
+        offset: np.ndarray,
+        elements: set[ifcopenshell.entity_instance],
+        excluded_openings: set[ifcopenshell.entity_instance],
+    ) -> list:
+        """The hidden Blender that updates linework in the background replaces this, to keep shapes."""
+        iterator = ifcopenshell.geom.iterator(geom_settings, ifc, multiprocessing.cpu_count(), include=elements)
+        with tool.Sequence.status_hidden_openings_uncut(ifc, elements, excluded_openings):
+            # It owns the shapes.
+            self.iterator = iterator
+            return list(iterator)
+
+    def get_shape_ids_in_view(self, shapes: list) -> set[int]:
+        """Find the shapes that touch the camera's volume, as nothing else can end up in the drawing.
+
+        Only for shapes of the camera's own file, since the ids of other files may be the same.
+
+        Writing a shape to the serialiser is far slower than creating it, and a drawing without an
+        Include filter considers the whole model. This compares actual geometry rather than Blender
+        objects, whose active mesh may belong to another context.
+        """
+        geom_settings = ifcopenshell.geom.settings()
+        geom_settings.set("iterator-output", ifcopenshell.ifcopenshell_wrapper.NATIVE)
+        camera_shapes = list(ifcopenshell.geom.iterator(geom_settings, tool.Ifc.get(), include=[self.camera_element]))
+        if not camera_shapes:
+            return {shape.id for shape in shapes}
+        tree = ifcopenshell.geom.tree()
+        for shape in camera_shapes + shapes:
+            tree.add_element(shape)
+        return {element.id() for element in tree.select_box(self.camera_element, extend=0.01)}
+
     def serialize_contexts_elements(
         self,
         ifc: ifcopenshell.file,
@@ -822,16 +843,15 @@ class CreateDrawing(bpy.types.Operator):
                     geom_settings.set("model-offset", tuple(float(o) for o in offset))
 
                 geom_settings.set("context-ids", context)
-                it = ifcopenshell.geom.iterator(
-                    geom_settings, ifc, multiprocessing.cpu_count(), include=drawing_elements
-                )
-                with tool.Sequence.status_hidden_openings_uncut(ifc, drawing_elements, excluded_openings):
-                    shapes = list(it)
+                shapes = self.get_shapes(ifc, geom_settings, context, offset, drawing_elements, excluded_openings)
+                ids_in_view = self.get_shape_ids_in_view(shapes) if ifc is tool.Ifc.get() else None
                 processed = set()
                 for elem in shapes:
                     processed.add(ifc.by_id(elem.id))
-                    self.serialiser.write(elem)
-                    tree.add_element(elem)
+                    if ids_in_view is None or elem.id in ids_in_view:
+                        self.serialiser.write(elem)
+                    if self.cprops.fill_mode != "NONE":
+                        tree.add_element(elem)
                 drawing_elements -= processed
 
     def generate_bisect_linework(self, context: bpy.types.Context, root) -> None:
@@ -1232,7 +1252,8 @@ class CreateDrawing(bpy.types.Operator):
                 # All very hackish whilst prototyping
                 exporter = bonsai.bim.export_ifc.IfcExporter(None)
                 exporter.file = tool.Ifc.get()
-                exporter.sync_all_objects()
+                with svg_linework.Journal.record():
+                    exporter.sync_all_objects()
 
         # If we have already calculated it in the SVG in the past, don't recalculate
         edited_guids = set()
@@ -2774,31 +2795,8 @@ class CreateDrawing(bpy.types.Operator):
         if os.path.isfile(svg_path) and self.props.should_use_annotation_cache:
             return svg_path
 
-        elements = tool.Drawing.get_group_elements(tool.Drawing.get_drawing_group(self.camera_element))
-        filtered_drawing_elements = tool.Drawing.get_drawing_elements(self.camera_element)
-        filtered_drawing_annotations = {e for e in filtered_drawing_elements if e.is_a("IfcAnnotation")}
-        elements = {e for e in elements if e in filtered_drawing_elements}
-        elements = list(elements | filtered_drawing_annotations)
-
-        annotations = sorted(
-            elements,
-            key=lambda a: (
-                tool.Drawing.get_annotation_z_index(a),
-                1 if ifcopenshell.util.element.get_predefined_type(a) == "TEXT" else 0,
-                # Deterministic tiebreaker so equal-priority annotations keep a
-                # stable order across sessions. Without it the order comes from
-                # the set union above, which depends on entity hashes (and thus
-                # the file pointer), shuffling annotations between Blender
-                # restarts. See #6608.
-                a.id(),
-            ),
-        )
-
-        precision = ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "MetricPrecision")
-        if not precision:
-            precision = ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "ImperialPrecision")
-
-        decimal_places = ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "DecimalPlaces")
+        annotations = svg_annotations.get_annotations(self.camera_element)
+        precision, decimal_places = svg_annotations.get_precision(self.camera_element)
         self.svg_writer.metadata = self.metadata
         self.svg_writer.create_blank_svg(svg_path).draw_annotations(annotations, precision, decimal_places).save()
 
@@ -2811,9 +2809,6 @@ class CreateDrawing(bpy.types.Operator):
 
         if ifcopenshell.util.element.get_pset(self.camera_element, "EPset_Drawing", "IsNTS"):
             self.human_scale = "NTS"
-
-    def is_landscape(self, render):
-        return render.resolution_x > render.resolution_y
 
     def get_material_name(self, element: ifcopenshell.entity_instance) -> str:
         if hasattr(element, "Name") and element.Name:
